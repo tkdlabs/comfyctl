@@ -55,6 +55,67 @@ func runSetCapture(t *testing.T, inputPath string, args ...string) string {
 	return dst
 }
 
+func TestSetFractionalInputs(t *testing.T) {
+	const src = `{"prompt":{
+		"64":{"class_type":"PrimitiveFloat","inputs":{"value":0.45},
+			"_meta":{"comfyctl":{"role":"denoise_hires","input":"value"}}},
+		"65":{"class_type":"KSampler","inputs":{"cfg":6,"denoise":1,"seed":9007199254740993}},
+		"66":{"class_type":"Custom","inputs":{"ratio":0.5},
+			"_meta":{"comfyctl":{"role":"ratio","input":"ratio"}}}
+	}}`
+	path := filepath.Join(t.TempDir(), "wf.json")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ role, value, node, input, want string }{
+		{"denoise_hires", "0.3", "64", "value", "0.3"},
+		{"denoise_hires", "5", "64", "value", "5.0"},
+		{"cfg", "5.5", "65", "cfg", "5.5"},
+		{"denoise", "8e-1", "65", "denoise", "8e-1"},
+		{"ratio", "0.1234567890123456789", "66", "ratio", "0.1234567890123456789"},
+	} {
+		t.Run(tc.role+"="+tc.value, func(t *testing.T) {
+			out := runSet(t, path, tc.role, tc.value)
+			cw, err := OpenComfyWorkflow(strings.NewReader(string(out)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cw.Nodes[tc.node].Inputs[tc.input].Number.String(); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if got := cw.Nodes["65"].Inputs["seed"].Number.String(); got != "9007199254740993" {
+				t.Errorf("seed changed to %q", got)
+			}
+		})
+	}
+}
+
+func TestSetRejectsInvalidNumbers(t *testing.T) {
+	const src = `{
+		"1":{"class_type":"PrimitiveInt","inputs":{"value":42}},
+		"2":{"class_type":"KSampler","inputs":{"steps":20,"seed":9007199254740993,"cfg":5.5}}
+	}`
+	for _, tc := range []struct{ node, input, value string }{
+		{"1", "value", "3.5"},
+		{"2", "steps", "2.5"},
+		{"2", "seed", "1e-2"},
+		{"2", "seed", "9223372036854775808"},
+		{"2", "cfg", "NaN"},
+		{"2", "cfg", "null"},
+		{"2", "cfg", `"0.3"`},
+		{"2", "cfg", "1e"},
+	} {
+		cw, err := OpenComfyWorkflow(strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := InputRef{nodeId: tc.node, inputId: tc.input, inputType: ComfyNumberInput}
+		if err := cw.setNumericInput(ref, tc.input, tc.value); err == nil {
+			t.Errorf("%s accepted %q", tc.input, tc.value)
+		}
+	}
+}
+
 func TestSetCustomIntRole(t *testing.T) {
 	const path = "testdata/video_wan2_2_14B_t2v.json"
 	dst := copyWorkflowToTemp(t, path)

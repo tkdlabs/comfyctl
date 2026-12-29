@@ -2,18 +2,20 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
 	"os"
 	"strconv"
+	"strings"
 )
 
 const setUsage string = `comfyctl set <what> <val> - sets the workflow attribute
 
 Note: this uses the same mechanism as 'dump' to find attribute location.
-The value is written according to the target input's actual type: int/bool/string
-inputs get an int/bool/string, and "random" only applies to numeric roles.
+The value follows the target input's type. Decimal inputs accept fractions and
+exponents. Integer inputs require an int64. "random" only applies to numbers.
 Node references are never overwritten.
 
 The following <what> attributes are supported:
@@ -52,16 +54,9 @@ func cmdSet(args []string) error {
 		// a number is expected, and ref-typed inputs are never overwritten.
 		switch ref.inputType {
 		case ComfyNumberInput:
-			if valueStr == "random" {
-				cw.SetInt(ref, rand.Int63())
-				continue
+			if err := cw.setNumericInput(ref, args[0], valueStr); err != nil {
+				return err
 			}
-			valueInt64, err := strconv.ParseInt(valueStr, 10, 64)
-			if err != nil {
-				return fmt.Errorf("Target input %s:%s is numeric; expected int value but got: %s",
-					ref.nodeId, ref.inputId, valueStr)
-			}
-			cw.SetInt(ref, valueInt64)
 		case ComfyTextInput:
 			cw.SetString(ref, valueStr)
 		case ComfyBoolInput:
@@ -84,4 +79,48 @@ func cmdSet(args []string) error {
 		return fmt.Errorf("I/O error writing out json workflow: %v", err)
 	}
 	return nil
+}
+
+func (cw *ComfyWorkflow) setNumericInput(ref InputRef, role, raw string) error {
+	if raw == "random" {
+		return cw.SetInt(ref, rand.Int63())
+	}
+	i, err := strconv.ParseInt(raw, 10, 64)
+	if !cw.acceptsFraction(ref, role) {
+		if err != nil {
+			return fmt.Errorf("Target input %s:%s is numeric; expected int value but got: %s",
+				ref.nodeId, ref.inputId, raw)
+		}
+		return cw.SetInt(ref, i)
+	}
+	if err == nil {
+		raw = strconv.FormatInt(i, 10) + ".0"
+	}
+	// Decode into json.Number to preserve the exact decimal or exponent.
+	// The equality check also rejects quoted numbers and null.
+	var number json.Number
+	if err := json.Unmarshal([]byte(raw), &number); err != nil || number.String() != raw {
+		return fmt.Errorf("Target input %s:%s is numeric; expected number but got: %s",
+			ref.nodeId, ref.inputId, raw)
+	}
+	return cw.setNumber(ref, number)
+}
+
+func (cw *ComfyWorkflow) acceptsFraction(ref InputRef, role string) bool {
+	node := cw.Nodes[ref.nodeId]
+	switch node.ClassType {
+	case "PrimitiveInt":
+		return false
+	case "PrimitiveFloat":
+		return true
+	}
+	switch ref.inputId {
+	case "seed", "noise_seed", "steps", "width", "height", "batch_size":
+		return false
+	case "cfg", "denoise", "scale_by":
+		return true
+	}
+	// A role may resolve through a link to an input named "value".
+	return role == "cfg" || role == "denoise" ||
+		strings.ContainsAny(node.Inputs[ref.inputId].Number.String(), ".eE")
 }

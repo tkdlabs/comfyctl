@@ -141,11 +141,15 @@ func (cw *ComfyWorkflow) SetString(inputRef InputRef, value string) error {
 }
 
 func (cw *ComfyWorkflow) SetInt(inputRef InputRef, value int64) error {
+	return cw.setNumber(inputRef, json.Number(strconv.FormatInt(value, 10)))
+}
+
+func (cw *ComfyWorkflow) setNumber(inputRef InputRef, value json.Number) error {
 	inputMap, err := cw.getRawInputMap(inputRef)
 	if err != nil {
 		return err
 	}
-	inputMap[inputRef.inputId] = json.Number(strconv.FormatInt(value, 10))
+	inputMap[inputRef.inputId] = value
 	cw.NodesSynced = false
 	return nil
 }

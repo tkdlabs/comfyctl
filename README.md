@@ -56,11 +56,14 @@ samplers).
 cat workflow.json | comfyctl set positive "A knight facing a dragon"
 cat workflow.json | comfyctl set seed 12345
 cat workflow.json | comfyctl set seed random
+cat workflow.json | comfyctl set cfg 5.5 | comfyctl set denoise 0.3
 cat workflow.json | comfyctl set width 1024 | comfyctl set height 1024
 ```
 
-The value is written according to the target input's type: numeric inputs take
-ints (and `random`), boolean inputs take `true`/`false`, text everything else.
+Inputs such as `cfg`, `denoise`, `scale_by`, marked `PrimitiveFloat` values and
+custom inputs already holding a decimal or exponent accept fractional values.
+Seeds, step counts and `PrimitiveInt` inputs still require integers.
+Boolean inputs take `true`/`false` and text inputs take strings.
 Node references are never overwritten. `random` works for any marked numeric
 role. If a role can't be found, run `comfyctl dump` first and consider
 [marking](#how-roles-work) it manually.
